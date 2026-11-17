@@ -26,21 +26,29 @@ apply plugin: 'kotlin-android'
 
 android {
     namespace "design.codeux.autofill_service"
-    compileSdk = 34
+    compileSdk = 36
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
     }
     defaultConfig {
-        minSdkVersion 16
+        minSdk 24
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
-    lintOptions {
+    // `lintOptions` was removed in AGP 9.
+    lint {
         disable 'InvalidPackage'
     }
 
+    // Both halves, and the same version: AGP 9 compiles Java at 11 unless
+    // told otherwise, Kotlin was asking for 1.8, and Kotlin 2.x refuses to
+    // compile a project whose two targets disagree.
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8.toString()
+        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 }
 
