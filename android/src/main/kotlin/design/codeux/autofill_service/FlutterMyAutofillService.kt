@@ -24,6 +24,18 @@ import org.json.JSONObject
 
 private val logger = KotlinLogging.logger {}
 
+/** An Application may supply a request handler. A null delegate keeps the
+ * plugin's standard flow. A non-null delegate owns the whole request,
+ * including cancellation and an empty response for unsupported forms. */
+interface AutofillDelegateProvider {
+    val autofillDelegate: AutofillDelegate?
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+fun interface AutofillDelegate {
+    fun onFillRequest(request: FillRequest, signal: CancellationSignal, callback: FillCallback)
+}
+
 @RequiresApi(api = Build.VERSION_CODES.O)
 class FlutterMyAutofillService : AutofillService() {
 
@@ -53,8 +65,10 @@ class FlutterMyAutofillService : AutofillService() {
         cancellationSignal: CancellationSignal,
         callback: FillCallback
     ) {
-        logger.info { "Got fill request $request" }
-//        applicationContext.packageManager.getLaunchIntentForPackage(applicationContext.packageName)
+        // Dispatch before parsing or logging any part of the form.
+        (application as? AutofillDelegateProvider)?.autofillDelegate?.let {
+            return it.onFillRequest(request, cancellationSignal, callback)
+        }
 
         val context = request.fillContexts.last()
         val parser = AssistStructureParser(context.structure)
@@ -96,7 +110,7 @@ class FlutterMyAutofillService : AutofillService() {
             )
         }
         if (parser.webDomain.size > 1) {
-            logger.warn { "Found multiple autofillWebDomain: ${parser.webDomain}" }
+            logger.warn { "Found multiple autofill web domains" }
         }
         parser.webDomain
             .firstOrNull { it.domain.isNotBlank() }
@@ -115,7 +129,6 @@ class FlutterMyAutofillService : AutofillService() {
             startIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT
         ).intentSender
-        logger.debug { "startIntent:$startIntent (${startIntent.extras}) - sender: $intentSender" }
 
         val autoFillIds = parser.autoFillIds.distinct()
 
@@ -126,12 +139,6 @@ class FlutterMyAutofillService : AutofillService() {
                 intentSender,
                 RemoteViewsHelper.viewsWithAuth(packageName, useLabel)
             )
-        logger.info {
-            "remoteView for packageName: $packageName -- " +
-                    "detected autofill packageName: ${parser.packageName} " +
-                    "webDomain: ${parser.webDomain}" +
-                    "autoFillIds: ${autoFillIds.size}"
-        }
 
         val fillResponse = fillResponseBuilder.build()
 
@@ -139,8 +146,7 @@ class FlutterMyAutofillService : AutofillService() {
             callback.onSuccess(fillResponse)
         } catch (e: TransactionTooLargeException) {
             throw RuntimeException(
-                "Too many auto fill ids discovered ${autoFillIds.size} for " +
-                        "${parser.webDomain},  ${parser.packageName}",
+                "Too many autofill ids discovered: ${autoFillIds.size}",
                 e
             )
         }
