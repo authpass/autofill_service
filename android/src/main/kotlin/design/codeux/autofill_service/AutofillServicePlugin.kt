@@ -51,7 +51,7 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
     private val autofillManager by lazy {
         requireNotNull(context.getSystemService(AutofillManager::class.java)) }
     private val autofillPreferenceStore by lazy { AutofillPreferenceStore.getInstance(context) }
-    private var requestSetAutofillServiceResult: Result? = null
+    private val setup = ProviderSetup()
     private var lastIntent: Intent? = null
 
     private var activityBinding: ActivityPluginBinding? = null
@@ -70,14 +70,19 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
             }
             "requestSetAutofillService" -> {
                 val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
-                intent.data = Uri.parse("package:com.example.android.autofill.service")
-                logger.debug { "enableService(): intent=$intent" }
-                requestSetAutofillServiceResult = result
-                requireNotNull(activity, { "No Activity available." })
-                        .startActivityForResult(intent,
-                                REQUEST_CODE_SET_AUTOFILL_SERVICE
-                        )
-                // result will be delivered in onActivityResult!
+                intent.data = Uri.fromParts("package", context.packageName, null)
+                val host = activity
+                if (host == null || !setup.start(result::success)) {
+                    result.success(false)
+                    return
+                }
+                try {
+                    host.startActivityForResult(intent, REQUEST_CODE_SET_AUTOFILL_SERVICE)
+                } catch (e: Exception) {
+                    if (setup.take() != null) {
+                        result.error("settings_unavailable", "Cannot open autofill settings", null)
+                    }
+                }
             }
             "getBrowserAutofillStatus" -> {
                 result.success(BrowserAutofill.queryStatus(context).map { it.toMap() })
@@ -105,7 +110,6 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
                 val metadata = activity?.intent?.getStringExtra(
                     AutofillMetadata.EXTRA_NAME
                 )?.let(AutofillMetadata.Companion::fromJsonString)
-                logger.debug { "Got metadata: $metadata" }
                 result.success(metadata?.toMap())
             }
             "resultWithDataset" -> {
@@ -153,13 +157,6 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
 
         val structure = AssistStructureParser(structureParcel)
 
-        val autofillIds =
-            (lastIntent ?: activity.intent)?.extras?.getParcelableArrayList<AutofillId>(
-                "autofillIds"
-            )
-        logger.debug { "structure: $structure /// autofillIds: $autofillIds" }
-        logger.info { "packageName: ${context.packageName}" }
-
         val remoteViews = {
             RemoteViewsHelper.viewsWithNoAuth(
                 context.packageName, "Fill Me"
@@ -176,7 +173,6 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
             .apply {
                 pwDatasets.forEach { pw ->
                     addDataset(Dataset.Builder(remoteViews()).apply {
-                        setId("test ${pw.username}")
                         structure.allNodes.forEach { node ->
                             if (node.isFocused && node.autofillId != null) {
                                 logger.debug("Setting focus node. {}", node.autofillId)
@@ -197,7 +193,6 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
                             entry.value.map { entry.key to it }
                         }.sortedByDescending { it.second.heuristic.weight }.forEach allIds@{ (type, field) ->
                             val isNewAutofillId = filledAutofillIds.add(field.autofillId)
-                            logger.debug { "Adding data set at weight ${field.heuristic.weight} for ${type.toString().padStart(10)} for ${field.autofillId} ${field.heuristic.message} ${"Ignored".takeIf { !isNewAutofillId } ?: ""}" }
 
                             if (!isNewAutofillId) {
                                 return@allIds
@@ -262,7 +257,6 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
             // Send the data back to the service.
             putExtra(EXTRA_AUTHENTICATION_RESULT, datasetResponse)
         }
-        logger.debug { "result: $datasetResponse"}
 
         activity.setResult(RESULT_OK, replyIntent)
         activity.finish()
@@ -271,13 +265,6 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
 
     override fun onNewIntent(intent: Intent): Boolean {
         lastIntent = intent
-        logger.info {
-            "We got a new intent. $intent (extras: ${intent.extras?.keySet()?.map {
-                it to intent.extras?.get(
-                    it
-                )
-            }})"
-        }
         return false
     }
 
@@ -288,10 +275,7 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
                 " (our: $REQUEST_CODE_SET_AUTOFILL_SERVICE) result: $resultCode"
         )
         if (requestCode == REQUEST_CODE_SET_AUTOFILL_SERVICE) {
-            requestSetAutofillServiceResult?.let { result ->
-                requestSetAutofillServiceResult = null
-                result.success(resultCode == RESULT_OK)
-            } ?: logger.warn { "Got activity result, but did not have a requestResult set." }
+            setup.finish(resultCode == RESULT_OK)
             return true
         }
         return false
@@ -303,14 +287,21 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
         binding.addOnNewIntentListener(this)
     }
 
-    override fun onDetachedFromActivity() {
+    private fun unbindActivity(changingConfiguration: Boolean) {
         activityBinding?.removeActivityResultListener(this)
         activityBinding?.removeOnNewIntentListener(this)
         activityBinding = null
+        setup.detach(changingConfiguration)
+    }
+
+    override fun onDetachedFromActivity() {
+        lastIntent = null
+        unbindActivity(changingConfiguration = false)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
-        onDetachedFromActivity()
+        // The replacement activity will receive the settings result.
+        unbindActivity(changingConfiguration = true)
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
@@ -343,6 +334,8 @@ class AutofillServicePlugin : FlutterPlugin, ActivityAware {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        onDetachedFromActivity()
+        impl = null
         channel?.setMethodCallHandler(null)
         channel = null
     }
