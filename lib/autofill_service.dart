@@ -79,8 +79,6 @@ class AutofillService {
   Future<AutofillMetadata?> getAutofillMetadata() async {
     final result = await _channel
         .invokeMethod<Map<dynamic, dynamic>>('getAutofillMetadata');
-    _logger.fine(
-        'Got result for getAutofillMetadata $result (${result.runtimeType})');
     if (result == null) {
       return null;
     }

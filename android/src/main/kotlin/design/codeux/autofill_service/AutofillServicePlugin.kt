@@ -51,7 +51,7 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
     private val autofillManager by lazy {
         requireNotNull(context.getSystemService(AutofillManager::class.java)) }
     private val autofillPreferenceStore by lazy { AutofillPreferenceStore.getInstance(context) }
-    private var requestSetAutofillServiceResult: Result? = null
+    private val setup = ProviderSetup()
     private var lastIntent: Intent? = null
 
     private var activityBinding: ActivityPluginBinding? = null
@@ -72,16 +72,16 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
                 val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
                 intent.data = Uri.fromParts("package", context.packageName, null)
                 val host = activity
-                if (host == null || requestSetAutofillServiceResult != null) {
+                if (host == null || !setup.start(result::success)) {
                     result.success(false)
                     return
                 }
-                requestSetAutofillServiceResult = result
                 try {
                     host.startActivityForResult(intent, REQUEST_CODE_SET_AUTOFILL_SERVICE)
                 } catch (e: Exception) {
-                    requestSetAutofillServiceResult = null
-                    result.error("settings_unavailable", "Cannot open autofill settings", null)
+                    if (setup.take() != null) {
+                        result.error("settings_unavailable", "Cannot open autofill settings", null)
+                    }
                 }
             }
             "getBrowserAutofillStatus" -> {
@@ -275,10 +275,7 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
                 " (our: $REQUEST_CODE_SET_AUTOFILL_SERVICE) result: $resultCode"
         )
         if (requestCode == REQUEST_CODE_SET_AUTOFILL_SERVICE) {
-            requestSetAutofillServiceResult?.let { result ->
-                requestSetAutofillServiceResult = null
-                result.success(resultCode == RESULT_OK)
-            } ?: logger.warn { "Got activity result, but did not have a requestResult set." }
+            setup.finish(resultCode == RESULT_OK)
             return true
         }
         return false
@@ -290,14 +287,21 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
         binding.addOnNewIntentListener(this)
     }
 
-    override fun onDetachedFromActivity() {
+    private fun unbindActivity(changingConfiguration: Boolean) {
         activityBinding?.removeActivityResultListener(this)
         activityBinding?.removeOnNewIntentListener(this)
         activityBinding = null
+        setup.detach(changingConfiguration)
+    }
+
+    override fun onDetachedFromActivity() {
+        lastIntent = null
+        unbindActivity(changingConfiguration = false)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
-        onDetachedFromActivity()
+        // The replacement activity will receive the settings result.
+        unbindActivity(changingConfiguration = true)
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
@@ -330,6 +334,8 @@ class AutofillServicePlugin : FlutterPlugin, ActivityAware {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        onDetachedFromActivity()
+        impl = null
         channel?.setMethodCallHandler(null)
         channel = null
     }
