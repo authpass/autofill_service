@@ -34,6 +34,22 @@ interface AutofillDelegateProvider {
 @RequiresApi(Build.VERSION_CODES.O)
 fun interface AutofillDelegate {
     fun onFillRequest(request: FillRequest, signal: CancellationSignal, callback: FillCallback)
+
+    /** Only called if a response had a [SaveInfo], on the main thread. The
+     * request has the text of every field, so never log it, nor an exception
+     * that may contain it. Without an override, saving is refused.
+     *
+     * An override has to answer [callback] exactly once, a second answer throws.
+     * No exception may leave it: that ends the process, and what the user typed
+     * is lost. Answer right away, because Android disconnects the service after
+     * a few seconds and can freeze the process then. */
+    fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = refuseToSave(callback)
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+private fun refuseToSave(callback: SaveCallback) {
+    logger.info { "onSaveRequest. but not yet implemented." }
+    callback.onFailure("Not implemented")
 }
 
 @RequiresApi(api = Build.VERSION_CODES.O)
@@ -153,8 +169,11 @@ class FlutterMyAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        logger.info { "onSaveRequest. but not yet implemented." }
-        callback.onFailure("Not implemented")
+        // Dispatch before reading or logging any part of the form.
+        (application as? AutofillDelegateProvider)?.autofillDelegate?.let {
+            return it.onSaveRequest(request, callback)
+        }
+        refuseToSave(callback)
     }
 
 
