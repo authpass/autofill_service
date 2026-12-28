@@ -156,6 +156,10 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
         val activity = requireNotNull(this.activity)
 
         val structure = AssistStructureParser(structureParcel)
+        if (structure.fieldIds.values.all { it.isEmpty() }) {
+            result.success(false)
+            return
+        }
 
         val remoteViews = {
             RemoteViewsHelper.viewsWithNoAuth(
@@ -173,21 +177,7 @@ class AutofillServicePluginImpl(val context: Context) : MethodCallHandler,
             .apply {
                 pwDatasets.forEach { pw ->
                     addDataset(Dataset.Builder(remoteViews()).apply {
-                        structure.allNodes.forEach { node ->
-                            if (node.isFocused && node.autofillId != null) {
-                                logger.debug("Setting focus node. {}", node.autofillId)
-                                setValue(
-                                    node.autofillId!!,
-                                    AutofillValue.forText(pw.username),
-                                    RemoteViews(
-                                        context.packageName,
-                                        R.layout.multidataset_service_list_item
-                                    ).apply {
-                                        setTextViewText(R.id.text, pw.label + "(focus)")
-                                    })
-
-                            }
-                        }
+                        // Focus alone says nothing about the field's purpose.
                         val filledAutofillIds = mutableSetOf<AutofillId>()
                         structure.fieldIds.flatMap { entry ->
                             entry.value.map { entry.key to it }
