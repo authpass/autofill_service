@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.TransactionTooLargeException
 import android.service.autofill.*
+import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
@@ -335,9 +336,7 @@ enum class AutofillInputType(val heuristics: List<AutofillHeuristic>) {
         heuristic(
             240,
             "text variation password"
-        ) { inputType.hasFlag(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD) }
-        heuristic(239) { inputType.hasFlag(android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) }
-        heuristic(238) { inputType.hasFlag(android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) }
+        ) { isPasswordInput(inputType) }
     }),
     Email(mutableListOf<AutofillHeuristic>().apply {
         defaults(View.AUTOFILL_HINT_EMAIL_ADDRESS, "mail")
@@ -372,6 +371,18 @@ enum class AutofillInputType(val heuristics: List<AutofillHeuristic>) {
     }),
 }
 
+
+// Variations are enum values, not independent flags. Ordinary web text shares
+// bits with password inputs.
+internal fun isPasswordInput(type: Int): Boolean {
+    if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+    return when (type and InputType.TYPE_MASK_VARIATION) {
+        InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD -> true
+        else -> false
+    }
+}
 
 fun Int?.hasFlag(flag: Int) = this != null && flag and this == flag
 @Suppress("unused")
